@@ -205,6 +205,10 @@ done
 
 if [[ " $GALGOS " == *" OQS "* ]]
 then
+    vestest_head "[OQS] keygen: an algorithm libOQS does not know is refused, not a crash"
+    vestest 64 -g -G OQS:NoSuchKEM -ypf $TMP/gen-nokem.pem -Ypf $TMP/gen-nokem.pub
+    vestest_check "[OQS] no key written" test ! -s $TMP/gen-nokem.pem
+
     vestest_head "[OQS] keygen: -G defaults to OQS"
     vestest_check "default key pair is OQS" grep -q '^OQS' <($VES -g -ypf $TMP/gen-dflt.pem -Gp)
 fi

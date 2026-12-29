@@ -75,3 +75,15 @@
     and the reader restores them, so keys already written open again, with no
     action needed; 1.37 can read keys 1.38 writes. Also, a build that does not
     run configure, such as Android's ndk-build, no longer fails on config.h.
+
+[12/29/2026] jz@vesvault.com:
+    libVES.c 1.39 / ves 1.11 - Security fix: freeing an unlocked post-quantum
+    (OQS) key read the key's length from the liboqs KEM context after that
+    context was freed, to size the wipe of the private key (use-after-free,
+    CWE-416). In a multi-threaded program the wipe could leave part of the
+    key in freed memory or write zeros past the end of the buffer. Every
+    version since liboqs support came in (1.08) has it when built with
+    liboqs; since 1.35 that is the default build, and ML-KEM the default key
+    algorithm. The key is now wiped before the context is freed. Reported by
+    Liheng Ji, Tsinghua University. Also, generating a key with an OQS
+    algorithm name that liboqs does not know now fails instead of crashing.

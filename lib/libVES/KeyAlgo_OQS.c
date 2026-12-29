@@ -439,7 +439,8 @@ void *libVES_KeyAlgo_OQS_pkeygen(const libVES_KeyAlgo *algo, const char *algostr
     if (!oqs) return NULL;
     const char *s = algostr ? strchr(algostr, ':') : NULL;
     oqs->kem = OQS_KEM_new(s ? s + 1 : libVES_KeyAlgo_OQS_defaultAlgo);
-    if (!libVES_KeyAlgo_OQS_chklimits(oqs->kem)) return OQS_KEM_free(oqs->kem), free(oqs), NULL;
+    /* OQS_KEM_new() is NULL for an algorithm name that libOQS does not know or has disabled. */
+    if (!oqs->kem || !libVES_KeyAlgo_OQS_chklimits(oqs->kem)) return OQS_KEM_free(oqs->kem), free(oqs), NULL;
     oqs->pub = NULL;
     oqs->priv = NULL;
     return oqs;
@@ -758,10 +759,11 @@ char *libVES_KeyAlgo_OQS_priv2str(libVES_VaultKey *vkey, void *pkey, const libVE
 
 void libVES_KeyAlgo_OQS_keyfree(libVES_KeyAlgo_OQS_Key *oqs) {
     if (!oqs) return;
-    OQS_KEM_free(oqs->kem);
-    free(oqs->pub);
-    if (oqs->priv) OPENSSL_cleanse(oqs->priv, oqs->kem->length_secret_key);
+    /* The wipe length comes from the KEM context, so wipe before freeing it. */
+    if (oqs->priv && oqs->kem) OPENSSL_cleanse(oqs->priv, oqs->kem->length_secret_key);
     free(oqs->priv);
+    free(oqs->pub);
+    OQS_KEM_free(oqs->kem);
     free(oqs);
 }
 
