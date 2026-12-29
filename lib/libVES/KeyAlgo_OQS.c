@@ -49,7 +49,6 @@
 #include <openssl/evp.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
-#include <openssl/engine.h>
 #include <openssl/crypto.h>
 #include <openssl/x509.h>
 #include <openssl/pkcs12.h>
@@ -213,6 +212,19 @@ static const struct libVES_KeyAlgo_MLKEM_spec libVES_KeyAlgo_MLKEM_specs[] = {
     {NULL, NULL, 0, 0}
 };
 
+/* Set all len bytes of the BIT STRING, with no unused bits. Without that i2d drops trailing
+ * zero bytes, and a sntrup761 public key ends in one about a quarter of the time. */
+static int libVES_KeyAlgo_OQS_setbits(ASN1_BIT_STRING *bits, const unsigned char *data, int len) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    return ASN1_BIT_STRING_set1(bits, data, len, 0);
+#else
+    if (!ASN1_STRING_set(bits, data, len)) return 0;
+    bits->flags &= ~0x07;
+    bits->flags |= ASN1_STRING_FLAG_BITS_LEFT;
+    return 1;
+#endif
+}
+
 static const struct libVES_KeyAlgo_MLKEM_spec *libVES_KeyAlgo_MLKEM_find_oid(const char *oid) {
     const struct libVES_KeyAlgo_MLKEM_spec *s;
     for (s = libVES_KeyAlgo_MLKEM_specs; s->oid; s++) if (!strcmp(s->oid, oid)) return s;
@@ -297,22 +309,22 @@ static libVES_KeyAlgo_OQS_Key *libVES_KeyAlgo_MLKEM_materialize(libVES_VaultKey 
     int seedlen = 0;
     switch (priv->type) {
 	case LIBVES_MLKEM_PRIV_EXPANDED:
-	    if (priv->value.expandedKey->length != spec->priv_len) {
+	    if (ASN1_STRING_length(priv->value.expandedKey) != spec->priv_len) {
 		libVES_setError(vkey->ves, LIBVES_E_CRYPTO, "ML-KEM expandedKey length mismatch");
 		libVES_KeyAlgo_OQS_keyfree(oqs); return NULL;
 	    }
-	    expanded = priv->value.expandedKey->data;
+	    expanded = ASN1_STRING_get0_data(priv->value.expandedKey);
 	    break;
 	case LIBVES_MLKEM_PRIV_BOTH:
-	    if (priv->value.both->expandedKey->length != spec->priv_len) {
+	    if (ASN1_STRING_length(priv->value.both->expandedKey) != spec->priv_len) {
 		libVES_setError(vkey->ves, LIBVES_E_CRYPTO, "ML-KEM expandedKey length mismatch (in CHOICE both)");
 		libVES_KeyAlgo_OQS_keyfree(oqs); return NULL;
 	    }
-	    expanded = priv->value.both->expandedKey->data;
+	    expanded = ASN1_STRING_get0_data(priv->value.both->expandedKey);
 	    break;
 	case LIBVES_MLKEM_PRIV_SEED:
-	    seed = priv->value.seed->data;
-	    seedlen = priv->value.seed->length;
+	    seed = ASN1_STRING_get0_data(priv->value.seed);
+	    seedlen = ASN1_STRING_length(priv->value.seed);
 	    break;
 	default:
 	    libVES_setError(vkey->ves, LIBVES_E_CRYPTO, "Unknown ML-KEM-PrivateKey CHOICE tag");
@@ -389,9 +401,7 @@ static char *libVES_KeyAlgo_MLKEM_priv2str(const struct libVES_KeyAlgo_MLKEM_spe
 		if (ASN1_OCTET_STRING_set(oak->privateKey, choice_der, choice_len)) {
 		    oak->version = 1;
 		    if (!oak->publicKey) oak->publicKey = ASN1_BIT_STRING_new();
-		    if (oak->publicKey && ASN1_BIT_STRING_set(oak->publicKey, (unsigned char *)pub, spec->pub_len)) {
-			oak->publicKey->flags &= ~0x07;
-			oak->publicKey->flags |= ASN1_STRING_FLAG_BITS_LEFT;
+		    if (oak->publicKey && libVES_KeyAlgo_OQS_setbits(oak->publicKey, pub, spec->pub_len)) {
 			unsigned char *asn = NULL;
 			int len = i2d_libVES_KeyAlgo_MLKEM_OAK(oak, &asn);
 			if (len > 0) {
@@ -506,11 +516,11 @@ void *libVES_KeyAlgo_OQS_str2pub(libVES_VaultKey *vkey, const char *pub) {
 			    oqs = libVES_KeyAlgo_MLKEM_oqsnew(vkey, spec, 0);
 			    if (oqs) memcpy(oqs->pub, asn2, spec->pub_len);
 			}
-		    } else if (!strcmp(oid, libVES_KeyAlgo_OQS_OID) && ptype == V_ASN1_OCTET_STRING && pval && pval->length < 48) {
+		    } else if (!strcmp(oid, libVES_KeyAlgo_OQS_OID) && ptype == V_ASN1_OCTET_STRING && pval && ASN1_STRING_length(pval) < 48) {
 			char algo[48];
 			OQS_KEM *kem;
-			memcpy(algo, pval->data, pval->length);
-			algo[pval->length] = 0;
+			memcpy(algo, ASN1_STRING_get0_data(pval), ASN1_STRING_length(pval));
+			algo[ASN1_STRING_length(pval)] = 0;
 			kem = OQS_KEM_new(algo);
 			if (kem) {
 			    if (kem->length_public_key == len) {
@@ -633,24 +643,24 @@ void *libVES_KeyAlgo_OQS_str2priv(libVES_VaultKey *vkey, const char *priv, const
 			    /* Re-parse the original DER with the OAK template to capture publicKey [1]. */
 			    const unsigned char *p = asn;
 			    if (d2i_libVES_KeyAlgo_MLKEM_OAK(&oak, &p, asnl) && oak->publicKey) {
-				outer_pub = oak->publicKey->data;
-				outer_pub_len = oak->publicKey->length;
+				outer_pub = ASN1_STRING_get0_data(oak->publicKey);
+				outer_pub_len = ASN1_STRING_length(oak->publicKey);
 			    }
 			}
 			oqs = libVES_KeyAlgo_MLKEM_load_priv(vkey, spec, asn2, len, outer_pub, outer_pub_len);
 			if (oak) libVES_KeyAlgo_MLKEM_OAK_free(oak);
-		    } else if (!strcmp(oid, libVES_KeyAlgo_OQS_OID) && ptype == V_ASN1_OCTET_STRING && pval && pval->length < sizeof(algo)) {
-			memcpy(algo, pval->data, pval->length);
-			algo[pval->length] = 0;
+		    } else if (!strcmp(oid, libVES_KeyAlgo_OQS_OID) && ptype == V_ASN1_OCTET_STRING && pval && ASN1_STRING_length(pval) < sizeof(algo)) {
+			memcpy(algo, ASN1_STRING_get0_data(pval), ASN1_STRING_length(pval));
+			algo[ASN1_STRING_length(pval)] = 0;
 			kem = OQS_KEM_new(algo);
 			if (kem) {
 			    libVES_KeyAlgo_OQS_PRIVATEKEY *priv = NULL;
 			    if (d2i_libVES_KeyAlgo_OQS_PRIVATEKEY(&priv, &asn2, len)) {
 				if (!priv->publicKey) {
 				    libVES_setError(vkey->ves, LIBVES_E_CRYPTO, "No public key is OQS bundle");
-				} else if (priv->privateKey->length != kem->length_secret_key) {
+				} else if (ASN1_STRING_length(priv->privateKey) != kem->length_secret_key) {
 				    libVES_setError(vkey->ves, LIBVES_E_CRYPTO, "Incorrect OQS private key length");
-				} else if (priv->publicKey->length <= 0 || (size_t) priv->publicKey->length > kem->length_public_key) {
+				} else if (ASN1_STRING_length(priv->publicKey) <= 0 || (size_t) ASN1_STRING_length(priv->publicKey) > kem->length_public_key) {
 				    /* Shorter is allowed: up to 1.37 the writer below let i2d drop
 				     * trailing zero bytes from this BIT STRING. They are restored here,
 				     * so those keys still open. */
@@ -662,9 +672,9 @@ void *libVES_KeyAlgo_OQS_str2priv(libVES_VaultKey *vkey, const char *priv, const
 					oqs->pub = malloc(kem->length_public_key);
 					if (oqs->priv && oqs->pub) {
 					    oqs->kem = kem;
-					    memcpy(oqs->priv, priv->privateKey->data, kem->length_secret_key);
-					    memcpy(oqs->pub, priv->publicKey->data, priv->publicKey->length);
-					    memset(oqs->pub + priv->publicKey->length, 0, kem->length_public_key - priv->publicKey->length);
+					    memcpy(oqs->priv, ASN1_STRING_get0_data(priv->privateKey), kem->length_secret_key);
+					    memcpy(oqs->pub, ASN1_STRING_get0_data(priv->publicKey), ASN1_STRING_length(priv->publicKey));
+					    memset(oqs->pub + ASN1_STRING_length(priv->publicKey), 0, kem->length_public_key - ASN1_STRING_length(priv->publicKey));
 					} else {
 					    free(oqs->priv);
 					    free(oqs->pub);
@@ -716,11 +726,7 @@ char *libVES_KeyAlgo_OQS_priv2str(libVES_VaultKey *vkey, void *pkey, const libVE
 		    priv->publicKey = ASN1_STRING_type_new(V_ASN1_BIT_STRING);
 		    if (priv->publicKey
 		    && ASN1_STRING_set(priv->privateKey, oqs->priv, oqs->kem->length_secret_key)
-		    && ASN1_STRING_set(priv->publicKey, oqs->pub, oqs->kem->length_public_key)) {
-			/* Without this i2d drops trailing zero bytes from a BIT STRING, and a
-			 * sntrup761 public key ends in one about a quarter of the time. */
-			priv->publicKey->flags &= ~0x07;
-			priv->publicKey->flags |= ASN1_STRING_FLAG_BITS_LEFT;
+		    && libVES_KeyAlgo_OQS_setbits(priv->publicKey, oqs->pub, oqs->kem->length_public_key)) {
 			unsigned char *asn = NULL;
 			int len = i2d_libVES_KeyAlgo_OQS_PRIVATEKEY(priv, &asn);
 			if (len > 0 && PKCS8_pkey_set0(privkey, obj, 0, V_ASN1_OCTET_STRING, algo, asn, len)) {

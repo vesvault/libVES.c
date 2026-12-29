@@ -44,7 +44,13 @@
 #include <openssl/evp.h>
 #include <openssl/bio.h>
 #include <openssl/pem.h>
+#if OPENSSL_VERSION_NUMBER < 0x40000000L
 #include <openssl/engine.h>
+#define libVES_KeyAlgo_EVP_ENGINE_RSA	ENGINE_get_default_RSA()
+#else
+/* OpenSSL 4 has no engines. */
+#define libVES_KeyAlgo_EVP_ENGINE_RSA	NULL
+#endif
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 #include <openssl/err.h>
@@ -234,7 +240,7 @@ int libVES_KeyAlgo_RSA_decrypt(libVES_VaultKey *vkey, const char *ciphertext, si
 	d = (unsigned char *) plaintext;
     }
     int res = -1;
-    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(vkey->pPriv, ENGINE_get_default_RSA());
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(vkey->pPriv, libVES_KeyAlgo_EVP_ENGINE_RSA);
     if (!ctx || EVP_PKEY_decrypt_init(ctx) <= 0 || EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0) {
 	libVES_setErrorEVP(vkey->ves, LIBVES_E_CRYPTO, "RSA decrypt init");
     } else {
@@ -272,7 +278,7 @@ int libVES_KeyAlgo_RSA_encrypt(libVES_VaultKey *vkey, const char *plaintext, siz
 	sl = *ptlen;
     }
     int res = -1;
-    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(vkey->pPub, ENGINE_get_default_RSA());
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(vkey->pPub, libVES_KeyAlgo_EVP_ENGINE_RSA);
     if (!ctx || EVP_PKEY_encrypt_init(ctx) <= 0 || EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0) {
 	libVES_setErrorEVP(vkey->ves, LIBVES_E_CRYPTO, "RSA encrypt init");
     } else {

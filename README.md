@@ -170,11 +170,11 @@ sudo make install      # installs libVES.so*, libVES.a, libVES.h, libVES/*.h, an
 ```
 
 Windows is built with the same GNU toolchain under [MSYS2](https://www.msys2.org/).
-From the **MSYS2 MinGW 64-bit** shell, install the dependencies and build:
+From the **MSYS2 UCRT64** shell, install the dependencies and build:
 
 ```sh
-pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl \
-    mingw-w64-x86_64-curl mingw-w64-x86_64-liboqs autoconf automake libtool make
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl \
+    mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-liboqs autoconf automake libtool make
 ./configure
 make
 make install          # installs libVES.dll, libVES.a, libVES.h, and ves.exe
